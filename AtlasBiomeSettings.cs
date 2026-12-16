@@ -64,6 +64,7 @@ namespace AtlasBiomeHighlighter
     public class AtlasBiomeSettings : ISettings
     {
         public ToggleNode Enable { get; set; } = new(true);
+        public TextSizing.TextSizeSettings TextSizes { get; set; } = new();
 
         
         
@@ -76,6 +77,11 @@ namespace AtlasBiomeHighlighter
         public RangeNode<int> RingThickness { get; set; } = new(3, 1, 12);
         public RangeNode<float> Opacity { get; set; } = new(0.8f, 0.05f, 1.0f);
         public ToggleNode ShowLabels { get; set; } = new(true);
+        // Added locally: ExileMaps already names the maps, so this plugin only adds rings and rumours
+        public ToggleNode LeaveNamesToExileMaps { get; set; } = new(true);
+        internal bool LabelsOn => ShowLabels.Value && !LeaveNamesToExileMaps.Value;
+        internal bool LockedHidden => HideLockedMaps.Value || LeaveNamesToExileMaps.Value;
+        public ToggleNode RespectGamePanels { get; set; } = new(true);
         public ToggleNode DebugMode { get; set; } = new(false);
         public ToggleNode DebugPreferredMaps { get; set; } = new(false);
         public ToggleNode DebugPreferredDetails { get; set; } = new(false);
@@ -120,6 +126,7 @@ namespace AtlasBiomeHighlighter
 
         public ToggleNode IslandRumoursEnabled { get; set; } = new(true);
         public ToggleNode ShowIslandRumourLabels { get; set; } = new(true);
+        public ToggleNode PreviewIslandMapsOnHover { get; set; } = new(true);
         public HotkeyNode ToggleIslandRumourTablesHotkey { get; set; } = new(Keys.F7);
         public ToggleNode IslandRumourLiveTooltipScanEnabled { get; set; } = new(false);
         public RangeNode<int> IslandRumourRefreshMs { get; set; } = new(500, 250, 15000);

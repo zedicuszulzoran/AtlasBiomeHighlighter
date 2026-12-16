@@ -26,6 +26,7 @@ namespace AtlasBiomeHighlighter
             var s = Settings;
 
             DrawGeneralSettings(s);
+            DrawTextSizeSettings(s);
             DrawRenderingSettings(s);
             DrawLabelSettings(s);
             DrawBiomeSettings(s);
@@ -41,6 +42,26 @@ namespace AtlasBiomeHighlighter
             DrawWaypointHotkeyCapturePopup();
         }
 
+        private void DrawTextSizeSettings(AtlasBiomeSettings s)
+        {
+            if (!ImGui.CollapsingHeader("Text sizes"))
+                return;
+
+            ImGui.Indent();
+            Slider("Map labels", s.TextSizes.MapLabels);
+            Slider("Map label details", s.TextSizes.MapLabelDetails);
+            Slider("Classic labels and step counts", s.TextSizes.ClassicLabelsAndSteps);
+            Slider("Rumours table", s.TextSizes.RumourTable);
+            Slider("Atlas Navigator window", s.TextSizes.NavigatorWindow);
+            ImGui.Unindent();
+
+            static void Slider(string label, RangeNode<float> node)
+            {
+                float v = node.Value;
+                if (ImGui.SliderFloat(label + "##textsize", ref v, node.Min, node.Max, "%.0f")) node.Value = v;
+            }
+        }
+
         private void DrawGeneralSettings(AtlasBiomeSettings s)
         {
             if (!ImGui.CollapsingHeader("General"))
@@ -49,6 +70,8 @@ namespace AtlasBiomeHighlighter
             ImGui.Indent();
             { bool v = s.Enable.Value; if (ImGui.Checkbox("Enable", ref v)) s.Enable.Value = v; }
             { bool v = s.ShowLabels.Value; if (ImGui.Checkbox("Show labels", ref v)) s.ShowLabels.Value = v; }
+            { bool v = s.LeaveNamesToExileMaps.Value; if (ImGui.Checkbox("Leave names and locked maps to ExileMaps (tidier)", ref v)) s.LeaveNamesToExileMaps.Value = v; }
+            { bool v = s.RespectGamePanels.Value; if (ImGui.Checkbox("Keep overlays off game panels", ref v)) s.RespectGamePanels.Value = v; }
             { bool v = s.ShowMapNames.Value; if (ImGui.Checkbox("Show map names", ref v)) s.ShowMapNames.Value = v; }
             { bool v = s.ShowMapStatus.Value; if (ImGui.Checkbox("Show map status", ref v)) s.ShowMapStatus.Value = v; }
             { int v = s.MapNameOffsetY.Value; if (ImGui.SliderInt("Map name Y offset", ref v, s.MapNameOffsetY.Min, s.MapNameOffsetY.Max)) s.MapNameOffsetY.Value = v; }
@@ -222,6 +245,8 @@ namespace AtlasBiomeHighlighter
             ImGui.Indent();
             { bool v = s.IslandRumoursEnabled.Value; if (ImGui.Checkbox("Enable Island Rumours", ref v)) s.IslandRumoursEnabled.Value = v; }
             { bool v = s.ShowIslandRumourLabels.Value; if (ImGui.Checkbox("Show tables near atlas buttons", ref v)) s.ShowIslandRumourLabels.Value = v; }
+            { bool v = s.PreviewIslandMapsOnHover.Value; if (ImGui.Checkbox("Preview maps on boat hover", ref v)) s.PreviewIslandMapsOnHover.Value = v; }
+            ImGui.TextDisabled("Hover a boat to mark unvisited region maps in cyan and Grand Expeditions in gold, even with tables hidden.");
             DrawWaypointHotkeySelector(
                 "Toggle Rumours tables",
                 s.ToggleIslandRumourTablesHotkey,
@@ -275,14 +300,13 @@ namespace AtlasBiomeHighlighter
             DrawColorEdit("Region stats text", s.IslandRumourRegionStatsColor.Value, c => s.IslandRumourRegionStatsColor.Value = c, false);
             { int v = s.IslandRumourRefreshMs.Value; if (ImGui.SliderInt("Button cache refresh (ms)", ref v, s.IslandRumourRefreshMs.Min, s.IslandRumourRefreshMs.Max)) s.IslandRumourRefreshMs.Value = v; }
             { int v = s.IslandRumourLabelOffsetY.Value; if (ImGui.SliderInt("Table distance from button", ref v, s.IslandRumourLabelOffsetY.Min, s.IslandRumourLabelOffsetY.Max)) s.IslandRumourLabelOffsetY.Value = v; }
-            { int v = s.IslandRumourLabelFontSize.Value; if (ImGui.SliderInt("Table font size", ref v, s.IslandRumourLabelFontSize.Min, s.IslandRumourLabelFontSize.Max)) s.IslandRumourLabelFontSize.Value = v; }
             { int v = s.IslandRumourLabelMaxWidth.Value; if (ImGui.SliderInt("Table max width", ref v, s.IslandRumourLabelMaxWidth.Min, s.IslandRumourLabelMaxWidth.Max)) s.IslandRumourLabelMaxWidth.Value = v; }
             { int v = s.IslandRumourLabelSpacing.Value; if (ImGui.SliderInt("Table row height", ref v, s.IslandRumourLabelSpacing.Min, s.IslandRumourLabelSpacing.Max)) s.IslandRumourLabelSpacing.Value = v; }
             { float v = s.IslandRumourLabelBackgroundOpacity.Value; if (ImGui.SliderFloat("Table background opacity", ref v, s.IslandRumourLabelBackgroundOpacity.Min, s.IslandRumourLabelBackgroundOpacity.Max)) s.IslandRumourLabelBackgroundOpacity.Value = v; }
             ImGui.TextDisabled("Fast mode scans all Rumors. Live mode limits the expensive child scan to currently visible atlas buttons.");
             if (ImGui.SmallButton("Reset table style##island_rumours_reset_style"))
             {
-                s.IslandRumourLabelFontSize.Value = 16;
+                s.TextSizes.RumourTable.Value = TextSizing.TextSizeSettings.Default;
                 s.IslandRumourLabelMaxWidth.Value = 540;
                 s.IslandRumourLabelSpacing.Value = 28;
                 s.IslandRumourLabelOffsetY.Value = 44;

@@ -251,7 +251,7 @@ namespace AtlasBiomeHighlighter
             string detail = BuildModernLabelDetail(candidate, labelContainsMapName, compact);
             bool detailIsBiome = IsModernLabelBiomeDetail(candidate, detail, labelContainsMapName);
             var font = ImGui.GetFont();
-            float uiFontSize = Math.Max(12f, ImGui.GetFontSize());
+            float uiFontSize = Settings.TextSizes.MapLabels.Value;
             float configuredScale = Math.Clamp(
                 Settings.ModernLabelScale.Value,
                 Settings.ModernLabelScale.Min,
@@ -259,8 +259,8 @@ namespace AtlasBiomeHighlighter
             // ImGui text rendered at fractional font sizes is visibly softer because the
             // baked glyph atlas must be scaled. Keep both lines on whole pixel sizes so
             // map names, biome names and special tags stay crisp at every Atlas scale.
-            float titleFontSize = MathF.Round(Math.Clamp(uiFontSize * configuredScale, 15f, 24f));
-            float detailFontSize = MathF.Round(Math.Clamp(titleFontSize * 0.92f, 13f, 19f));
+            float titleFontSize = MathF.Round(Math.Clamp(uiFontSize * configuredScale, 10f, 60f));
+            float detailFontSize = MathF.Round(Math.Clamp(Settings.TextSizes.MapLabelDetails.Value * configuredScale, 10f, 60f));
             int titleSizeKey = Math.Max(1, (int)titleFontSize);
             int detailSizeKey = Math.Max(1, (int)detailFontSize);
             bool showDelirium = Settings.ShowDeliriumStatus.Value && info.HasDelirium;

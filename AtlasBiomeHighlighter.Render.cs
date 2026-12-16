@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Linq;
 using System.Numerics;
 using ExileCore2;
+using ExileCore2.PoEMemory;
 using ExileCore2.PoEMemory.Elements.AtlasElements;
 using Hexa.NET.ImGui;
 
@@ -57,6 +58,117 @@ namespace AtlasBiomeHighlighter
             _currentRenderDisplaySize = ImGui.GetIO().DisplaySize;
             _frameCenters.Clear();
             _drawnNodeCoordinates.Clear();
+            _islandRumourRenderCandidates.Clear();
+
+            UpdateAtlasClip();
+            if (_atlasClipRight <= _atlasClipLeft)
+                return;
+            if (!HasAtlasClip)
+            {
+                RenderAtlasOverlays();
+                return;
+            }
+
+            var drawList = ImGui.GetBackgroundDrawList();
+            drawList.PushClipRect(new Vector2(_atlasClipLeft, 0), new Vector2(_atlasClipRight, _currentRenderDisplaySize.Y), true);
+            try
+            {
+                RenderAtlasOverlays();
+            }
+            finally
+            {
+                drawList.PopClipRect();
+            }
+        }
+
+        private float _atlasClipLeft;
+        private float _atlasClipRight;
+        private bool HasAtlasClip => _atlasClipLeft > 0 || _atlasClipRight < _currentRenderDisplaySize.X;
+
+        private bool InAtlasView(Vector2 point) =>
+            point.X >= _atlasClipLeft && point.X < _atlasClipRight &&
+            point.Y >= 0 && point.Y < _currentRenderDisplaySize.Y;
+
+        private void UpdateAtlasClip()
+        {
+            _atlasClipLeft = 0;
+            _atlasClipRight = _currentRenderDisplaySize.X;
+            if (!Settings.RespectGamePanels.Value)
+                return;
+
+            var ui = GameController?.IngameState?.IngameUi;
+            if (ui == null)
+                return;
+
+            // Either side may change while the atlas is open, independently of its graph.
+            long worldMap = 0;
+            try { worldMap = ui.WorldMap?.Address ?? 0; } catch { }
+            try { ClipGamePanel(ui.OpenLeftPanel, -1, worldMap); } catch { }
+            try { ClipGamePanel(ui.OpenRightPanel, 1, worldMap); } catch { }
+            try { ClipGamePanel(ui.InventoryPanel, 1, worldMap); } catch { }
+            try { ClipGamePanel(ui.StashElement, -1, worldMap); } catch { }
+            try
+            {
+                foreach (var panel in ui.LargePanels)
+                    ClipGamePanel(panel, 0, worldMap);
+            }
+            catch { }
+        }
+
+        private void ClipGamePanel(Element panel, int side, long worldMap)
+        {
+            if (panel == null || panel.Address == 0 || panel.Address == worldMap ||
+                panel.Address == _atlasPanel?.Address || !panel.IsVisible)
+                return;
+            var rect = panel.GetClientRect();
+            float width = _currentRenderDisplaySize.X;
+            if (!(rect.Width > 0 && rect.Height > 0 && rect.Right > 0 && rect.Left < width &&
+                  rect.Bottom > 0 && rect.Top < _currentRenderDisplaySize.Y))
+                return;
+
+            if (side == 0)
+            {
+                // Screen-wide containers can include the world map itself.
+                if (rect.Width >= width * 0.9f)
+                    return;
+                if (rect.Left <= width * 0.1f) side = -1;
+                else if (rect.Right >= width * 0.9f) side = 1;
+                else
+                {
+                    // A centred dialog leaves no single unobstructed atlas strip.
+                    _atlasClipRight = 0;
+                    return;
+                }
+            }
+
+            const float edgePadding = 4;
+            if (side < 0)
+                _atlasClipLeft = Math.Max(_atlasClipLeft, MathF.Ceiling(rect.Right) + edgePadding);
+            else
+                _atlasClipRight = Math.Min(_atlasClipRight, MathF.Floor(rect.Left) - edgePadding);
+        }
+
+        // Core can use separate draw lists for text and shapes. While clipped,
+        // route legacy labels and navigation lines through the same scissor.
+        private void DrawAtlasLine(Vector2 from, Vector2 to, float thickness, Color color)
+        {
+            if (HasAtlasClip)
+                ImGui.GetBackgroundDrawList().AddLine(from, to, GetCachedImGuiColor(color), thickness);
+            else
+                Graphics.DrawLine(from, to, thickness, color);
+        }
+
+        private unsafe void DrawAtlasText(string text, Vector2 position, Color color)
+        {
+            if (HasAtlasClip)
+                ImGui.GetBackgroundDrawList().AddText(ImGui.GetFont(), Settings.TextSizes.ClassicLabelsAndSteps.Value, position, GetCachedImGuiColor(color), text, 0f);
+            else
+                using (TextSizing.TextSize.Use(Graphics, Settings.TextSizes.ClassicLabelsAndSteps))
+                Graphics.DrawText(text, position, color);
+        }
+
+        private void RenderAtlasOverlays()
+        {
 
             
             try
@@ -105,7 +217,7 @@ namespace AtlasBiomeHighlighter
             bool anyMechanicHighlightsEnabled = HasAnyMechanicHighlightEnabled();
             bool anyTowerHighlightsEnabled = HasAnyTowerHighlightEnabled();
             ImDrawListPtr modernLabelDrawList = default;
-            if (Settings.ShowLabels.Value && Settings.ModernLabelCards.Value)
+            if (Settings.LabelsOn && Settings.ModernLabelCards.Value)
             {
                 modernLabelDrawList = ImGui.GetBackgroundDrawList();
                 BeginModernNodeLabels();
@@ -125,7 +237,7 @@ namespace AtlasBiomeHighlighter
                 
                 if (Settings.HideCompletedMaps.Value && info.Completed) continue;
                 if (Settings.HideAttemptedMaps.Value && info.Attempted) continue;
-                if (Settings.HideLockedMaps.Value && info.Locked) continue;
+                if (Settings.LockedHidden && info.Locked) continue;
 
                 var biome = info.Biome;
 
@@ -191,7 +303,7 @@ namespace AtlasBiomeHighlighter
 
                 bool renderOverlay = biomeVisible || specialWanted || preferredWanted;
                 bool renderMapNameLabelOnly =
-                    Settings.ShowLabels.Value &&
+                    Settings.LabelsOn &&
                     Settings.ShowMapNames.Value &&
                     !string.IsNullOrWhiteSpace(info.MapName);
 
@@ -210,10 +322,10 @@ namespace AtlasBiomeHighlighter
                 var baseColor = colorNode?.Value ?? Settings.LabelTextColor.Value;
                 var ringColor = Utility.WithOpacity(baseColor, Settings.Opacity.Value);
                 
-                if (!TryGetFrameCenter(nd, out var center))
+                if (!TryGetFrameCenter(nd, out var center) || (HasAtlasClip && !InAtlasView(center)))
                     continue;
 
-                if (Settings.ShowLabels.Value && Settings.ModernLabelCards.Value)
+                if (Settings.LabelsOn && Settings.ModernLabelCards.Value)
                 {
                     string? placeholderReason = IsInvalidAtlasSignalPlaceholder(info, center)
                         ? "known-placeholder-geometry"
@@ -328,7 +440,7 @@ namespace AtlasBiomeHighlighter
                 if (profileRenderSections)
                     renderNodeRingsTicks += Stopwatch.GetTimestamp() - __ringsStart;
 
-                if (Settings.ShowLabels.Value)
+                if (Settings.LabelsOn)
                 {
                     long __labelsStart = profileRenderSections ? Stopwatch.GetTimestamp() : 0;
 
@@ -455,7 +567,7 @@ namespace AtlasBiomeHighlighter
             }
             }
 
-            if (Settings.ShowLabels.Value && Settings.ModernLabelCards.Value)
+            if (Settings.LabelsOn && Settings.ModernLabelCards.Value)
             {
                 long __modernLabelsStart = profileRenderSections ? Stopwatch.GetTimestamp() : 0;
                 RenderQueuedModernNodeLabels(modernLabelDrawList);
@@ -632,7 +744,7 @@ namespace AtlasBiomeHighlighter
                 if (!wp.Enabled) continue;
                 var key = (wp.X, wp.Y);
                 if (!_nodeByCoord.TryGetValue(key, out var nd) || nd?.Element is null) continue;
-                if (!TryGetFrameCenter(nd, out var center)) continue;
+                if (!TryGetFrameCenter(nd, out var center) || (HasAtlasClip && !InAtlasView(center))) continue;
                 var color = Color.FromArgb(wp.ColorArgb);
                 var thickness = Settings.WaypointRingThickness.Value + (wp.Selected ? 1 : 0);
                 DrawCircleFast(center, Settings.WaypointRingRadius.Value, color, thickness, WaypointCircleSegments);
@@ -845,15 +957,24 @@ namespace AtlasBiomeHighlighter
             return packed;
         }
 
+        private float _labelSizeCachePixels;
+
         private Vector2 MeasureTextCached(string text)
         {
             if (string.IsNullOrEmpty(text))
                 return Vector2.Zero;
 
+            if (_labelSizeCachePixels != Settings.TextSizes.ClassicLabelsAndSteps.Value)
+            {
+                _labelSizeCachePixels = Settings.TextSizes.ClassicLabelsAndSteps.Value;
+                _labelSizeCache.Clear();
+            }
+
             if (_labelSizeCache.TryGetValue(text, out var size))
                 return size;
 
-            size = Graphics.MeasureText(text);
+            using (TextSizing.TextSize.Use(Graphics, Settings.TextSizes.ClassicLabelsAndSteps))
+                size = Graphics.MeasureText(text);
             if (_labelSizeCache.Count >= LabelSizeCacheMaxEntries)
                 _labelSizeCache.Clear();
 
@@ -889,14 +1010,14 @@ namespace AtlasBiomeHighlighter
                 int t = Math.Max(1, Settings.LabelOutlineThickness.Value);
                 for (int d = 1; d <= t; d++)
                 {
-                    Graphics.DrawText(text, new Vector2(pos.X - d, pos.Y), Color.Black);
-                    Graphics.DrawText(text, new Vector2(pos.X + d, pos.Y), Color.Black);
-                    Graphics.DrawText(text, new Vector2(pos.X, pos.Y - d), Color.Black);
-                    Graphics.DrawText(text, new Vector2(pos.X, pos.Y + d), Color.Black);
-                    Graphics.DrawText(text, new Vector2(pos.X - d, pos.Y - d), Color.Black);
-                    Graphics.DrawText(text, new Vector2(pos.X + d, pos.Y - d), Color.Black);
-                    Graphics.DrawText(text, new Vector2(pos.X - d, pos.Y + d), Color.Black);
-                    Graphics.DrawText(text, new Vector2(pos.X + d, pos.Y + d), Color.Black);
+                    DrawAtlasText(text, new Vector2(pos.X - d, pos.Y), Color.Black);
+                    DrawAtlasText(text, new Vector2(pos.X + d, pos.Y), Color.Black);
+                    DrawAtlasText(text, new Vector2(pos.X, pos.Y - d), Color.Black);
+                    DrawAtlasText(text, new Vector2(pos.X, pos.Y + d), Color.Black);
+                    DrawAtlasText(text, new Vector2(pos.X - d, pos.Y - d), Color.Black);
+                    DrawAtlasText(text, new Vector2(pos.X + d, pos.Y - d), Color.Black);
+                    DrawAtlasText(text, new Vector2(pos.X - d, pos.Y + d), Color.Black);
+                    DrawAtlasText(text, new Vector2(pos.X + d, pos.Y + d), Color.Black);
                 }
             }
 
@@ -904,10 +1025,10 @@ namespace AtlasBiomeHighlighter
             {
                 
                 
-                Graphics.DrawText(text, new Vector2(pos.X, pos.Y + 1), textColor);
+                DrawAtlasText(text, new Vector2(pos.X, pos.Y + 1), textColor);
             }
 
-            Graphics.DrawText(text, pos, textColor);
+            DrawAtlasText(text, pos, textColor);
         }
 
         private void RenderShortestPath()
@@ -980,7 +1101,7 @@ namespace AtlasBiomeHighlighter
 
                         if (distanceSq <= maxSegmentLengthSq && distanceSq > MinConnectionLengthSquared)
                         {
-                            Graphics.DrawLine(drawFrom, drawTo, thickness, color);
+                            DrawAtlasLine(drawFrom, drawTo, thickness, color);
                             _shortestPathStableScreenByCoord[prevCoord] = drawFrom;
                             _shortestPathStableScreenByCoord[coord] = drawTo;
                         }
@@ -997,7 +1118,7 @@ namespace AtlasBiomeHighlighter
                 if (TryGetShortestPathScreenPosition(last, maxSaneCoordinate, out var p))
                 {
                     var label = $"{path.Count - 1} steps";
-                    var textSize = ImGui.CalcTextSize(label);
+                    var textSize = MeasureTextCached(label);
                     
                     
                     
@@ -1007,7 +1128,7 @@ namespace AtlasBiomeHighlighter
                     if (yOffset < 20f) yOffset = 20f;
                     else if (yOffset > 34f) yOffset = 34f;
                     var labelPos = new Vector2(p.X - textSize.X * 0.5f, p.Y + yOffset);
-                    Graphics.DrawText(label, labelPos, color);
+                    DrawAtlasText(label, labelPos, color);
                 }
             }
         }
@@ -1085,7 +1206,7 @@ namespace AtlasBiomeHighlighter
         
         private bool WouldMainOverlayRenderMapNameLabel(AtlasNodeDescription nd)
         {
-            if (!(Settings.ShowLabels.Value && Settings.ShowMapNames.Value))
+            if (!(Settings.LabelsOn && Settings.ShowMapNames.Value))
                 return false;
 
             
@@ -1093,7 +1214,7 @@ namespace AtlasBiomeHighlighter
                 return false;
             if (Settings.HideAttemptedMaps.Value && Utility.IsMapAttempted(nd))
                 return false;
-            if (Settings.HideLockedMaps.Value && Utility.IsMapLocked(nd))
+            if (Settings.LockedHidden && Utility.IsMapLocked(nd))
                 return false;
 
             var biome = Utility.TryGetBiome(nd);
@@ -1254,12 +1375,12 @@ namespace AtlasBiomeHighlighter
 
                 if (!TryGetFrameCenter(nd, out var pos)) continue;
                 DrawCircleFast(pos, Settings.NodeRadius.Value + 10, col, 2, 20);
-                Graphics.DrawLine(originPos, pos, 1, col);
+                DrawAtlasLine(originPos, pos, 1, col);
                 count++;
             }
 
             var label = originIsTower ? $"{count} maps in tower range" : $"{count} towers in range";
-            Graphics.DrawText(label, originPos + new Vector2(12, 12), col);
+            DrawAtlasText(label, originPos + new Vector2(12, 12), col);
         }
 
 
@@ -1272,7 +1393,7 @@ namespace AtlasBiomeHighlighter
             _waypointAtlasCachedUnlockedOnly = Settings.WaypointAtlasUnlockedOnly.Value;
             _waypointAtlasCachedHideCompleted = Settings.HideCompletedMaps.Value;
             _waypointAtlasCachedHideAttempted = Settings.HideAttemptedMaps.Value;
-            _waypointAtlasCachedHideLocked = Settings.HideLockedMaps.Value;
+            _waypointAtlasCachedHideLocked = Settings.LockedHidden;
             _waypointAtlasCachedMaxItems = Settings.WaypointAtlasMaxItems.Value;
             _waypointAtlasCachedNodeCount = _atlasNodes?.Length ?? 0;
         }
@@ -1286,7 +1407,7 @@ namespace AtlasBiomeHighlighter
             _waypointMechanicCachedUnlockedOnly = Settings.WaypointAtlasUnlockedOnly.Value;
             _waypointMechanicCachedHideCompleted = Settings.HideCompletedMaps.Value;
             _waypointMechanicCachedHideAttempted = Settings.HideAttemptedMaps.Value;
-            _waypointMechanicCachedHideLocked = Settings.HideLockedMaps.Value;
+            _waypointMechanicCachedHideLocked = Settings.LockedHidden;
             _waypointMechanicCachedMaxItems = Settings.WaypointAtlasMaxItems.Value;
             _waypointMechanicCachedNodeCount = _atlasNodes?.Length ?? 0;
         }
@@ -1301,7 +1422,7 @@ namespace AtlasBiomeHighlighter
                 _waypointAtlasCachedUnlockedOnly == Settings.WaypointAtlasUnlockedOnly.Value &&
                 _waypointAtlasCachedHideCompleted == Settings.HideCompletedMaps.Value &&
                 _waypointAtlasCachedHideAttempted == Settings.HideAttemptedMaps.Value &&
-                _waypointAtlasCachedHideLocked == Settings.HideLockedMaps.Value &&
+                _waypointAtlasCachedHideLocked == Settings.LockedHidden &&
                 _waypointAtlasCachedMaxItems == Settings.WaypointAtlasMaxItems.Value &&
                 _waypointAtlasCachedNodeCount == nodeCount)
             {
@@ -1312,7 +1433,7 @@ namespace AtlasBiomeHighlighter
                 _waypointAtlasCachedUnlockedOnly != Settings.WaypointAtlasUnlockedOnly.Value ||
                 _waypointAtlasCachedHideCompleted != Settings.HideCompletedMaps.Value ||
                 _waypointAtlasCachedHideAttempted != Settings.HideAttemptedMaps.Value ||
-                _waypointAtlasCachedHideLocked != Settings.HideLockedMaps.Value ||
+                _waypointAtlasCachedHideLocked != Settings.LockedHidden ||
                 _waypointAtlasCachedMaxItems != Settings.WaypointAtlasMaxItems.Value ||
                 _waypointAtlasCachedNodeCount != nodeCount)
             {
@@ -1330,7 +1451,7 @@ namespace AtlasBiomeHighlighter
                 _waypointMechanicCachedUnlockedOnly == Settings.WaypointAtlasUnlockedOnly.Value &&
                 _waypointMechanicCachedHideCompleted == Settings.HideCompletedMaps.Value &&
                 _waypointMechanicCachedHideAttempted == Settings.HideAttemptedMaps.Value &&
-                _waypointMechanicCachedHideLocked == Settings.HideLockedMaps.Value &&
+                _waypointMechanicCachedHideLocked == Settings.LockedHidden &&
                 _waypointMechanicCachedMaxItems == Settings.WaypointAtlasMaxItems.Value &&
                 _waypointMechanicCachedNodeCount == nodeCount)
             {
@@ -1341,7 +1462,7 @@ namespace AtlasBiomeHighlighter
                 _waypointMechanicCachedUnlockedOnly != Settings.WaypointAtlasUnlockedOnly.Value ||
                 _waypointMechanicCachedHideCompleted != Settings.HideCompletedMaps.Value ||
                 _waypointMechanicCachedHideAttempted != Settings.HideAttemptedMaps.Value ||
-                _waypointMechanicCachedHideLocked != Settings.HideLockedMaps.Value ||
+                _waypointMechanicCachedHideLocked != Settings.LockedHidden ||
                 _waypointMechanicCachedMaxItems != Settings.WaypointAtlasMaxItems.Value ||
                 _waypointMechanicCachedNodeCount != nodeCount)
             {
@@ -1547,8 +1668,9 @@ namespace AtlasBiomeHighlighter
 
         private void RenderWaypointPanel()
         {
+            using var _textSize = TextSizing.TextSize.Window(Settings.TextSizes.NavigatorWindow);
 
-            if (!_waypointPanelOpen) return;
+            if (!_waypointPanelOpen || HasAtlasClip) return;
             if (!Settings.WaypointsEnabled.Value) return;
 
             
@@ -2157,7 +2279,7 @@ namespace AtlasBiomeHighlighter
         
         private void DrawArrow(System.Numerics.Vector2 from, System.Numerics.Vector2 to, int thickness, System.Drawing.Color color, int arrowSize)
         {
-            Graphics.DrawLine(from, to, thickness, color);
+            DrawAtlasLine(from, to, thickness, color);
             var dir = to - from;
             if (dir.Length() < 1) return;
             dir = System.Numerics.Vector2.Normalize(dir);
@@ -2165,8 +2287,8 @@ namespace AtlasBiomeHighlighter
             var tip = to;
             var left = tip - dir * arrowSize + perp * (arrowSize * 0.5f);
             var right = tip - dir * arrowSize - perp * (arrowSize * 0.5f);
-            Graphics.DrawLine(tip, left, thickness, color);
-            Graphics.DrawLine(tip, right, thickness, color);
+            DrawAtlasLine(tip, left, thickness, color);
+            DrawAtlasLine(tip, right, thickness, color);
         }
     }
 }

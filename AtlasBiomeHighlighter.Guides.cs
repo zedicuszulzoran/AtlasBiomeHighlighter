@@ -131,7 +131,7 @@ namespace AtlasBiomeHighlighter
             
             if (Settings.HideCompletedMaps.Value && Utility.IsMapCompleted(node)) return false;
             if (Settings.HideAttemptedMaps.Value && Utility.IsMapAttempted(node)) return false;
-            if (Settings.HideLockedMaps.Value && Utility.IsMapLocked(node)) return false;
+            if (Settings.LockedHidden && Utility.IsMapLocked(node)) return false;
 
             return true;
         }
@@ -164,7 +164,7 @@ namespace AtlasBiomeHighlighter
 
             if (Settings.HideCompletedMaps.Value && info.Completed) return false;
             if (Settings.HideAttemptedMaps.Value && info.Attempted) return false;
-            if (Settings.HideLockedMaps.Value && info.Locked) return false;
+            if (Settings.LockedHidden && info.Locked) return false;
 
             return true;
         }
@@ -653,7 +653,7 @@ namespace AtlasBiomeHighlighter
             var from = origin + dir * offset;
             var toOnScreen = pos - dir * offset;
             if (Vector2.DistanceSquared(from, toOnScreen) > 4f)
-                Graphics.DrawLine(from, toOnScreen, thickness, color);
+                DrawAtlasLine(from, toOnScreen, thickness, color);
             DrawArrow(toOnScreen - dir, toOnScreen, thickness, color, arrowSize);
             if (Settings.PreferredGuideTargetPulse.Value)
                 DrawPreferredGuideTargetPulse(pos, color);
